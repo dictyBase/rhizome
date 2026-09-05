@@ -1,0 +1,152 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	E "github.com/IBM/fp-go/v2/either"
+	"github.com/dictybase/literature"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestValidateRequest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid request", func(t *testing.T) {
+		t.Parallel()
+		res := validateRequest(IngestRequest{ID: "10.1000/xyz"})
+		assert.True(t, E.IsRight(res))
+	})
+
+	t.Run("empty id", func(t *testing.T) {
+		t.Parallel()
+		res := validateRequest(IngestRequest{ID: ""})
+		require.True(t, E.IsLeft(res))
+		_, err := E.UnwrapError(res)
+		assert.True(t, errors.Is(err, errEmptyID))
+	})
+}
+
+func TestStatusFromError(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{
+			name: "article not found",
+			err: literature.NewErrorWithPMID(
+				literature.ErrorTypeArticleNotFound, "1", "gone",
+			),
+			status: http.StatusNotFound,
+		},
+		{
+			name: "pdf not found",
+			err: literature.NewErrorWithPMID(
+				literature.ErrorTypePDFNotFound, "1", "gone",
+			),
+			status: http.StatusNotFound,
+		},
+		{
+			name: "pdf not available",
+			err: literature.NewErrorWithPMID(
+				literature.ErrorTypePDFNotAvailable, "1", "gone",
+			),
+			status: http.StatusNotFound,
+		},
+		{
+			name: "invalid input",
+			err: literature.NewError(
+				literature.ErrorTypeInvalidInput, "bad id",
+			),
+			status: http.StatusBadRequest,
+		},
+		{
+			name: "rate limited",
+			err: literature.NewError(
+				literature.ErrorTypeRateLimit, "slow down",
+			),
+			status: http.StatusServiceUnavailable,
+		},
+		{
+			name: "timeout",
+			err: literature.NewError(
+				literature.ErrorTypeTimeout, "too slow",
+			),
+			status: http.StatusGatewayTimeout,
+		},
+		{
+			name: "network upstream",
+			err: literature.NewError(
+				literature.ErrorTypeNetworkError, "conn reset",
+			),
+			status: http.StatusBadGateway,
+		},
+		{
+			name: "wrapped literature error",
+			err: fmt.Errorf("fetch: %w", literature.NewErrorWithPMID(
+				literature.ErrorTypeArticleNotFound, "1", "gone",
+			)),
+			status: http.StatusNotFound,
+		},
+		{
+			name:   "bad request body",
+			err:    fmt.Errorf("%w: unexpected EOF", errBadRequestBody),
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "empty id sentinel",
+			err:    errEmptyID,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "unknown",
+			err:    errors.New("boom"),
+			status: http.StatusInternalServerError,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.status, statusFromError(tc.err))
+		})
+	}
+}
+
+func TestIngestIdentifierHandler(t *testing.T) {
+	t.Parallel()
+	handler := IngestIdentifier(State{})
+
+	t.Run("bad json body", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/api/v1/ingest/identifier",
+			strings.NewReader("{nope"),
+		)
+		rec := httptest.NewRecorder()
+		handler(rec, req)
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Body.String(), "error")
+	})
+
+	t.Run("empty id", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/api/v1/ingest/identifier",
+			strings.NewReader(`{"id":""}`),
+		)
+		rec := httptest.NewRecorder()
+		handler(rec, req)
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+}
