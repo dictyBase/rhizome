@@ -69,12 +69,8 @@ func logStartup(st State) IO.IO[struct{}] {
 func listenAndServe(st State) IOE.IOEither[error, State] {
 	return F.Pipe1(
 		IOE.TryCatchError(func() (State, error) {
-			srv := &http.Server{
-				Addr:              fmt.Sprintf("%s:%d", st.Address, st.Port),
-				Handler:           newRouter(st),
-				ReadHeaderTimeout: 10 * time.Second,
-			}
-			return st, srv.ListenAndServe()
+			addr := fmt.Sprintf("%s:%d", st.Address, st.Port)
+			return st, http.ListenAndServe(addr, newRouter(st))
 		}),
 		IOE.MapLeft[State](func(err error) error {
 			return fmt.Errorf(
