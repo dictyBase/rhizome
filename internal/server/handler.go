@@ -31,8 +31,9 @@ var hasID = F.Pipe1(
 // IngestIdentifier handles POST /api/v1/ingest/identifier.
 func IngestIdentifier(st State) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		F.Pipe4(
-			decodeRequest(r),
+		F.Pipe5(
+			r,
+			decodeRequest,
 			IOE.ChainEitherK(validateRequest),
 			IOE.Chain(F.Bind1st(resolveIdentifier, st)),
 			ioeutils.ToEither[error, ingest.Result],
