@@ -7,9 +7,11 @@ import (
 
 	E "github.com/IBM/fp-go/v2/either"
 	F "github.com/IBM/fp-go/v2/function"
+	IO "github.com/IBM/fp-go/v2/io"
 	IOE "github.com/IBM/fp-go/v2/ioeither"
 	IOf "github.com/IBM/fp-go/v2/ioeither/file"
 	J "github.com/IBM/fp-go/v2/json"
+	L "github.com/IBM/fp-go/v2/optics/lens"
 	P "github.com/IBM/fp-go/v2/predicate"
 	S "github.com/IBM/fp-go/v2/string"
 	ioeutils "github.com/dictyBase/fp-go-loom/ioeitherutils"
@@ -40,19 +42,36 @@ func toIngestState(st State, req IngestRequest) ingest.State {
 }
 
 // IngestIdentifier handles POST /api/v1/ingest/identifier.
+//
+// Both the success and the failure branch converge on encodedResponse
+// before anything is written, so a single terminal write serves either
+// outcome and no request can emit two responses.
 func IngestIdentifier(st State) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		F.Pipe6(
+		// sink is the per-request response target and logger, captured
+		// once and threaded into both branches.
+		sink := exchange{Writer: w, Logger: loggerOf(st)}
+		F.Pipe9(
 			r,
+			// read the body and unmarshal it into IngestRequest
 			decodeRequest,
+			// reject a missing id before any upstream call
 			IOE.ChainEitherK(validateRequest),
+			// combine the request with server deps into ingest.State
 			IOE.Map[error](F.Bind1st(toIngestState, st)),
+			// run the ingest pipeline against Europe PMC / PubMed
 			IOE.Chain(ingest.Resolve),
-			ioeutils.ToEither[error, ingest.Result],
-			E.Fold(
-				func(err error) int { return writeError(w, st, err) },
-				F.Bind1st(writeResult, w),
-			),
+			// wrap the result as a 200 response envelope
+			IOE.Map[error](F.Bind1st(okResponse, sink)),
+			// serialize it; a marshalling failure becomes a Left
+			IOE.ChainEitherK(encodeResponse[ingest.Result]),
+			// funnel every failure above into an encoded error response
+			// (status, logging, JSON body); a Right passes through
+			IOE.OrElse(F.Flow2(F.Bind1st(newErrorState, sink), encodeError)),
+			// the one place headers, status, and body reach the writer
+			IOE.Chain(writeResponse),
+			// force the lazy IOEither at the handler edge
+			ioeutils.ToEither[error, int],
 		)
 	}
 }
@@ -78,18 +97,88 @@ func validateRequest(req IngestRequest) E.Either[error, IngestRequest] {
 	)
 }
 
-func writeResult(w http.ResponseWriter, res ingest.Result) int {
-	writeJSON(w, http.StatusOK, res)
-	return http.StatusOK
+// okResponse wraps a successful ingest result in a response envelope.
+func okResponse(sink exchange, res ingest.Result) jsonResponse[ingest.Result] {
+	return jsonResponse[ingest.Result]{
+		Sink:   sink,
+		Status: http.StatusOK,
+		Body:   res,
+	}
 }
 
-func writeError(w http.ResponseWriter, st State, err error) int {
-	status := statusFromError(err)
-	loggerOf(st).Error(
-		"ingest failed",
-		"error", err.Error(),
-		"status", status,
+// errorBody is the JSON payload of a failed request.
+type errorBody struct {
+	Error string `json:"error"`
+}
+
+// errorState accumulates everything the failure response needs; the
+// writeError pipeline enriches it step by step.
+type errorState struct {
+	Sink   exchange
+	Err    error
+	Status int
+	Body   string
+}
+
+var (
+	statusLens = L.MakeLens(
+		func(s errorState) int { return s.Status },
+		func(s errorState, v int) errorState { s.Status = v; return s },
 	)
-	writeJSON(w, status, errorResponse(status, err))
-	return status
+	bodyLens = L.MakeLens(
+		func(s errorState) string { return s.Body },
+		func(s errorState, v string) errorState { s.Body = v; return s },
+	)
+)
+
+// deriveStatus fills the HTTP status from the error.
+func deriveStatus(s errorState) errorState {
+	return statusLens.Set(F.Pipe1(s.Err, statusFromError))(s)
+}
+
+// deriveBody fills the response message.
+func deriveBody(s errorState) errorState {
+	return bodyLens.Set(F.Pipe1(s, bodyMessage))(s)
+}
+
+// newErrorState seeds the failure pipeline from the request sink and
+// the error that ended it.
+func newErrorState(sink exchange, err error) errorState {
+	return errorState{Sink: sink, Err: err}
+}
+
+// logIngest is a lazy tap that logs the failure with the derived status.
+func logIngest(s errorState) IO.IO[struct{}] {
+	return func() struct{} {
+		s.Sink.Logger.Error(
+			"ingest failed",
+			"error", s.Err.Error(),
+			"status", s.Status,
+		)
+		return struct{}{}
+	}
+}
+
+// toErrorResponse projects the enriched failure state onto the shared
+// response envelope.
+func toErrorResponse(s errorState) jsonResponse[errorBody] {
+	return jsonResponse[errorBody]{
+		Sink:   s.Sink,
+		Status: s.Status,
+		Body:   errorBody{Error: s.Body},
+	}
+}
+
+// encodeError turns a failed request into a serialized response. It
+// never writes, so a write failure cannot trigger a second response.
+func encodeError(s errorState) IOE.IOEither[error, encodedResponse] {
+	return F.Pipe6(
+		s,
+		deriveStatus,
+		deriveBody,
+		IOE.Of[error],
+		IOE.ChainFirstIOK[error](logIngest),
+		IOE.Map[error](toErrorResponse),
+		IOE.ChainEitherK(encodeResponse[errorBody]),
+	)
 }

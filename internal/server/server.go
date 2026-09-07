@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	F "github.com/IBM/fp-go/v2/function"
 	IO "github.com/IBM/fp-go/v2/io"
 	IOE "github.com/IBM/fp-go/v2/ioeither"
+	ioeutils "github.com/dictyBase/fp-go-loom/ioeitherutils"
 	"github.com/dictybase/literature"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -97,12 +97,19 @@ func newRouter(st State) http.Handler {
 	return r
 }
 
-func healthHandler(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+// healthBody is the JSON payload of GET /healthz.
+type healthBody struct {
+	Status string `json:"status"`
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+func healthHandler(w http.ResponseWriter, _ *http.Request) {
+	F.Pipe2(
+		jsonResponse[healthBody]{
+			Sink:   exchange{Writer: w},
+			Status: http.StatusOK,
+			Body:   healthBody{Status: "ok"},
+		},
+		respondJSON[healthBody],
+		ioeutils.ToEither[error, int],
+	)
 }

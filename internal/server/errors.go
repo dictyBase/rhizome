@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	EQ "github.com/IBM/fp-go/v2/eq"
 	F "github.com/IBM/fp-go/v2/function"
 	O "github.com/IBM/fp-go/v2/option"
 	P "github.com/IBM/fp-go/v2/predicate"
@@ -92,12 +93,13 @@ func isWrappedErr(sentinel error) P.Predicate[error] {
 	return func(err error) bool { return errors.Is(err, sentinel) }
 }
 
-// errorResponse builds the JSON error body. Internal errors hide their
-// detail; everything else surfaces the error message.
-func errorResponse(status int, err error) map[string]string {
-	message := http.StatusText(status)
-	if status != http.StatusInternalServerError {
-		message = err.Error()
-	}
-	return map[string]string{"error": message}
+var isInternalStatus = EQ.Equals(predord.IntEq)(http.StatusInternalServerError)
+
+// bodyMessage builds the JSON error body message. Internal errors
+// hide their detail behind generic status text; everything else
+// surfaces the error message.
+func bodyMessage(s errorState) string {
+	return MO.First(s.Err.Error(), []O.Option[string]{
+		MO.Const(isInternalStatus, http.StatusText(http.StatusInternalServerError))(s.Status),
+	})
 }

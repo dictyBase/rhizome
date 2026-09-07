@@ -3,12 +3,15 @@ package server
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	E "github.com/IBM/fp-go/v2/either"
+	F "github.com/IBM/fp-go/v2/function"
+	IOE "github.com/IBM/fp-go/v2/ioeither"
 	"github.com/dictybase/literature"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -149,4 +152,55 @@ func TestIngestIdentifierHandler(t *testing.T) {
 		handler(rec, req)
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
 	})
+}
+
+func TestHealthHandler(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	healthHandler(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.JSONEq(t, `{"status":"ok"}`, rec.Body.String())
+}
+
+func TestEncodeError(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	sink := exchange{Writer: rec, Logger: slog.New(slog.DiscardHandler)}
+	enc := F.Pipe2(
+		newErrorState(sink, errEmptyID),
+		encodeError,
+		IOE.Chain(writeResponse),
+	)()
+	require.True(t, E.IsRight(enc))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.JSONEq(t, `{"error":"id must not be empty"}`, rec.Body.String())
+}
+
+// failingWriter fails on body write but records how many times the
+// status line was emitted.
+type failingWriter struct {
+	header      http.Header
+	statusCalls int
+}
+
+func (f *failingWriter) Header() http.Header { return f.header }
+
+func (f *failingWriter) WriteHeader(int) { f.statusCalls++ }
+
+func (f *failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("connection reset")
+}
+
+func TestBodyWriteFailureWritesStatusOnce(t *testing.T) {
+	t.Parallel()
+	sink := &failingWriter{header: http.Header{}}
+	handler := IngestIdentifier(State{Logger: slog.New(slog.DiscardHandler)})
+	handler(sink, httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/ingest/identifier",
+		strings.NewReader("{nope"),
+	))
+	assert.Equal(t, 1, sink.statusCalls)
 }
