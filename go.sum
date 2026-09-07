@@ -1,7 +1,7 @@
 github.com/IBM/fp-go/v2 v2.3.126 h1:0YGOkgMpe+pUFA39E4uuxw2boskCtvceBFqtHl5Butk=
 github.com/IBM/fp-go/v2 v2.3.126/go.mod h1:0xBCDb5M2wf3Af0qwPUNi1waAlk6i0IfxgcApzVB6BE=
-github.com/dictyBase/fp-go-loom v0.0.0-20260901161253-f814d1ff93d2 h1:so2UHdDIX54lqmfZYgjbZltwqPRucnJlsRk3FyvdNY0=
-github.com/dictyBase/fp-go-loom v0.0.0-20260901161253-f814d1ff93d2/go.mod h1:xGZIJpr0bwf9SSCkeX4bTOgOFddrfUU+HH5ai5auZ2Q=
+github.com/dictyBase/fp-go-loom v0.0.0-20260905160444-e351beda4c0a h1:Whs8aARloCnn8q3O8Z0xTBnOSpbiCsrDculayds8Ba8=
+github.com/dictyBase/fp-go-loom v0.0.0-20260905160444-e351beda4c0a/go.mod h1:+hDtTKuob++bKvpaefO5llyn0F8fpjrPi3ns6iygAKM=
 github.com/dictybase/literature v0.1.1 h1:fQbeSrZbwVFtVIslzcFuMGxEWsaPRyDsrEgnOO28JOI=
 github.com/dictybase/literature v0.1.1/go.mod h1:Atwv53etG824ZuN8jvm4AGehs1GwZskAP1LcRrR4PRs=
 github.com/gabriel-vasile/mimetype v1.4.10 h1:zyueNbySn/z8mJZHLt6IPw0KoZsiQNszIpU+bX4+ZK0=

@@ -4,7 +4,7 @@ go 1.26.6
 
 require (
 	github.com/IBM/fp-go/v2 v2.3.126
-	github.com/dictyBase/fp-go-loom v0.0.0-20260901161253-f814d1ff93d2
+	github.com/dictyBase/fp-go-loom v0.0.0-20260905160444-e351beda4c0a
 	github.com/dictybase/literature v0.1.1
 	github.com/go-chi/chi/v5 v5.3.2
 	github.com/stretchr/testify v1.12.1
