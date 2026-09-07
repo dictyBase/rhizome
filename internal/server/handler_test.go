@@ -193,7 +193,16 @@ func (f *failingWriter) Write([]byte) (int, error) {
 	return 0, errors.New("connection reset")
 }
 
-func TestBodyWriteFailureWritesStatusOnce(t *testing.T) {
+// TestErrorPathWriteFailureWritesStatusOnce drives the failure branch
+// with a sink that fails mid-write and asserts one status line.
+//
+// Scope limit: this reaches the terminal only through encodeError, so
+// it cannot observe a success-path write that fails and is then
+// retried by recovery — the double-write shape itself. Exercising that
+// needs ingest.Resolve to succeed, which needs live clients. The
+// static gate in terminaleffect_test.go covers the shape; this test
+// covers the runtime behaviour of the branch it can reach.
+func TestErrorPathWriteFailureWritesStatusOnce(t *testing.T) {
 	t.Parallel()
 	sink := &failingWriter{header: http.Header{}}
 	handler := IngestIdentifier(State{Logger: slog.New(slog.DiscardHandler)})
