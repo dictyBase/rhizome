@@ -28,14 +28,26 @@ var hasID = F.Pipe1(
 	P.ContraMap(func(r IngestRequest) string { return r.ID }),
 )
 
+// toIngestState builds the ingest state from the request body and the
+// shared server state.
+func toIngestState(st State, req IngestRequest) ingest.State {
+	return ingest.State{
+		ID:     req.ID,
+		Logger: st.Logger,
+		Europe: st.Europe,
+		PubMed: st.PubMed,
+	}
+}
+
 // IngestIdentifier handles POST /api/v1/ingest/identifier.
 func IngestIdentifier(st State) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		F.Pipe5(
+		F.Pipe6(
 			r,
 			decodeRequest,
 			IOE.ChainEitherK(validateRequest),
-			IOE.Chain(F.Bind1st(resolveIdentifier, st)),
+			IOE.Map[error](F.Bind1st(toIngestState, st)),
+			IOE.Chain(ingest.Resolve),
 			ioeutils.ToEither[error, ingest.Result],
 			E.Fold(
 				func(err error) int { return writeError(w, st, err) },
@@ -63,21 +75,6 @@ func validateRequest(req IngestRequest) E.Either[error, IngestRequest] {
 			hasID,
 			F.Constant1[IngestRequest](errEmptyID),
 		),
-	)
-}
-
-func resolveIdentifier(
-	st State,
-	req IngestRequest,
-) IOE.IOEither[error, ingest.Result] {
-	return F.Pipe1(
-		ingest.State{
-			ID:     req.ID,
-			Logger: st.Logger,
-			Europe: st.Europe,
-			PubMed: st.PubMed,
-		},
-		ingest.Resolve,
 	)
 }
 
