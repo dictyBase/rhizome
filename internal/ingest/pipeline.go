@@ -27,17 +27,11 @@ var (
 // its full-text PDF URL. NCBI (PubMed + PMC) is tried first; any
 // failure falls back to EuropePMC.
 func Resolve(st State) IOE.IOEither[error, Result] {
-	return F.Pipe2(
+	return F.Pipe3(
 		IOE.Of[error](st),
-		IOE.Chain(resolveWithFallback),
-		IOE.Map[error](toResult),
-	)
-}
-
-func resolveWithFallback(st State) IOE.IOEither[error, State] {
-	return F.Pipe1(
-		ncbiFlow(st),
+		IOE.Chain(ncbiFlow),
 		IOE.OrElse(F.Bind1st(europeFallback, st)),
+		IOE.Map[error](toResult),
 	)
 }
 

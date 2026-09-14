@@ -16,15 +16,8 @@ import (
 func ncbiFlow(st State) IOE.IOEither[error, State] {
 	return F.Pipe2(
 		IOE.Of[error](st),
-		IOE.Chain(ncbiArticle),
-		IOE.Chain(ncbiPDF),
-	)
-}
-
-func ncbiArticle(st State) IOE.IOEither[error, State] {
-	return F.Pipe1(
-		IOE.Of[error](st),
 		IOE.Chain(resolveNCBI(isDOI)),
+		IOE.Chain(ncbiPDF),
 	)
 }
 
