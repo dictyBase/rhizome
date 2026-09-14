@@ -11,39 +11,29 @@ import (
 	"github.com/dictybase/literature"
 )
 
-// ncbiFlow resolves the identifier through NCBI E-utilities (PubMed +
-// PMC): direct lookup for a PMID, DOI search for a DOI.
-func ncbiFlow(st State) IOE.IOEither[error, State] {
-	return F.Pipe2(
-		IOE.Of[error](st),
-		IOE.Chain(resolveNCBI(isDOI)),
-		IOE.Chain(ncbiPDF),
-	)
-}
-
-func ncbiByPMID(st State) IOE.IOEither[error, State] {
+// ncbiByPMID fetches the article for a PMID directly from PubMed.
+func ncbiByPMID(st State) IOE.IOEither[error, *literature.Article] {
 	return F.Pipe1(
 		IOE.TryCatchError(func() (*literature.Article, error) {
 			return st.PubMed.GetArticle(st.ID)
 		}),
-		IOE.Map[error](func(a *literature.Article) State {
-			return F.Pipe3(
-				st,
-				pmidLens.Set(a.PMID),
-				titleLens.Set(a.Title),
-				doiLens.Set(a.DOI),
-			)
+		IOE.MapLeft[*literature.Article](func(err error) error {
+			return fmt.Errorf("get article by PMID %s: %w", st.ID, err)
 		}),
 	)
 }
 
-func ncbiByDOI(st State) IOE.IOEither[error, State] {
+// ncbiByDOI searches PubMed by DOI and takes the first hit.
+func ncbiByDOI(st State) IOE.IOEither[error, *literature.Article] {
 	return F.Pipe2(
 		IOE.TryCatchError(func() (*literature.SearchResult, error) {
 			return st.PubMed.Search(
 				fmt.Sprintf("%s[doi]", st.ID),
 				literature.WithLimit(1),
 			)
+		}),
+		IOE.MapLeft[*literature.SearchResult](func(err error) error {
+			return fmt.Errorf("search PubMed by DOI %s: %w", st.ID, err)
 		}),
 		IOE.ChainEitherK(F.Flow2(
 			searchResultArticles,
@@ -55,14 +45,6 @@ func ncbiByDOI(st State) IOE.IOEither[error, State] {
 				)
 			}),
 		)),
-		IOE.Map[error](func(a *literature.Article) State {
-			return F.Pipe3(
-				st,
-				pmidLens.Set(a.PMID),
-				titleLens.Set(a.Title),
-				doiLens.Set(a.DOI),
-			)
-		}),
 	)
 }
 

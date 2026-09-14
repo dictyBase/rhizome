@@ -27,9 +27,20 @@ var (
 // its full-text PDF URL. NCBI (PubMed + PMC) is tried first; any
 // failure falls back to EuropePMC.
 func Resolve(st State) IOE.IOEither[error, Result] {
-	return F.Pipe3(
+	return F.Pipe5(
 		IOE.Of[error](st),
-		IOE.Chain(ncbiFlow),
+		IOE.Chain(resolveNCBI(isDOI)),
+		// one shared article→State projection for both NCBI branches
+		IOE.Map[error](func(a *literature.Article) State {
+			return F.Pipe3(
+				st,
+				pmidLens.Set(a.PMID),
+				titleLens.Set(a.Title),
+				doiLens.Set(a.DOI),
+			)
+		}),
+		IOE.Chain(ncbiPDF),
+		// article *or* PDF failure diverts to EuropePMC
 		IOE.OrElse(F.Bind1st(europeFallback, st)),
 		IOE.Map[error](toResult),
 	)
