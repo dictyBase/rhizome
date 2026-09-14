@@ -9,12 +9,25 @@ import (
 	"github.com/dictybase/literature"
 )
 
+// pubMedClient is the subset of *literature.Client used by the NCBI
+// pipeline. The interface exists only to stub NCBI in tests: literature
+// v0.1.1 has no working base-URL override for efetch/esearch, and its
+// PDF service always hits S3, so the concrete client cannot be exercised
+// hermetically. *literature.Client satisfies it.
+type pubMedClient interface {
+	GetArticle(pmid string) (*literature.Article, error)
+	Search(
+		query string, opts ...literature.SearchOption,
+	) (*literature.SearchResult, error)
+	GetPDF(pmid string) (*literature.PDF, error)
+}
+
 // State carries dependencies and intermediates through the pipeline.
 type State struct {
 	ID      string
 	Logger  *slog.Logger
 	Europe  *literature.EuropePMCClient
-	PubMed  *literature.Client
+	PubMed  pubMedClient
 	Article *literature.EuropePMCArticle
 	PMID    string
 	Title   string
