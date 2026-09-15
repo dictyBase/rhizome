@@ -38,17 +38,9 @@ func Resolve(st State) IOE.IOEither[error, Result] {
 			)
 		}),
 		IOE.Chain(ncbiPDF),
-		// article *or* PDF failure diverts to EuropePMC
-		IOE.OrElse(F.Bind1st(europeFallback, st)),
+		// NCBI failure → Europe: log → resolve → PDF
+		IOE.OrElse(F.Bind1st(europeFlow, st)),
 		IOE.Map[error](toResult),
-	)
-}
-
-func europeFallback(st State, err error) IOE.IOEither[error, State] {
-	return F.Pipe2(
-		IOE.Of[error](st),
-		IOE.ChainFirstIOK[error](F.Bind2nd(logNCBIFailure, err)),
-		IOE.Chain(europeFlow),
 	)
 }
 
@@ -62,9 +54,12 @@ func logNCBIFailure(st State, err error) IO.IO[IO.Void] {
 	})
 }
 
-func europeFlow(st State) IOE.IOEither[error, State] {
-	return F.Pipe2(
+// europeFlow logs the NCBI failure, then mirrors the NCBI
+// resolve→PDF shape via EuropePMC.
+func europeFlow(st State, err error) IOE.IOEither[error, State] {
+	return F.Pipe3(
 		IOE.Of[error](st),
+		IOE.ChainFirstIOK[error](F.Bind2nd(logNCBIFailure, err)),
 		IOE.Chain(resolveEurope(isDOI)),
 		IOE.Chain(europePDF),
 	)
