@@ -1,8 +1,6 @@
 package ingest
 
 import (
-	A "github.com/IBM/fp-go/v2/array"
-	E "github.com/IBM/fp-go/v2/either"
 	F "github.com/IBM/fp-go/v2/function"
 	IO "github.com/IBM/fp-go/v2/io"
 	IOE "github.com/IBM/fp-go/v2/ioeither"
@@ -54,29 +52,21 @@ func europeFallback(st State, err error) IOE.IOEither[error, State] {
 	)
 }
 
-func logNCBIFailure(st State, err error) IO.IO[struct{}] {
-	return func() struct{} {
+func logNCBIFailure(st State, err error) IO.IO[IO.Void] {
+	return IO.FromImpure(func() {
 		st.Logger.Warn(
 			"NCBI resolution failed, trying EuropePMC",
 			"id", st.ID,
 			"error", err.Error(),
 		)
-		return struct{}{}
-	}
+	})
 }
 
 func europeFlow(st State) IOE.IOEither[error, State] {
 	return F.Pipe2(
 		IOE.Of[error](st),
-		IOE.Chain(europeArticle),
-		IOE.Chain(europePDF),
-	)
-}
-
-func europeArticle(st State) IOE.IOEither[error, State] {
-	return F.Pipe1(
-		IOE.Of[error](st),
 		IOE.Chain(resolveEurope(isDOI)),
+		IOE.Chain(europePDF),
 	)
 }
 
@@ -102,31 +92,24 @@ func europeArticleBy(
 	)
 }
 
+// europePDF resolves the article's full-text PDF URL from EuropePMC.
+// GetPDFURLs (literature v0.1.1) never returns an empty slice with a
+// nil error — it fails with ErrorTypePDFNotAvailable / ErrorTypePDFNotFound
+// instead — so indexing urls[0] is safe without a head guard.
 func europePDF(st State) IOE.IOEither[error, State] {
-	return F.Pipe2(
+	return F.Pipe1(
 		IOE.TryCatchError(func() ([]literature.EuropePMCFullTextURL, error) {
 			return st.Europe.GetPDFURLs(st.Article.PMID)
 		}),
-		IOE.ChainEitherK(F.Flow2(
-			A.Head,
-			E.FromOption[literature.EuropePMCFullTextURL](noPDFURLError),
-		)),
-		IOE.Map[error](func(u literature.EuropePMCFullTextURL) State {
+		IOE.Map[error](func(urls []literature.EuropePMCFullTextURL) State {
 			return F.Pipe4(
 				st,
 				pmidLens.Set(st.Article.PMID),
 				titleLens.Set(st.Article.Title),
 				doiLens.Set(st.Article.DOI),
-				pdfURLLens.Set(u.URL),
+				pdfURLLens.Set(urls[0].URL),
 			)
 		}),
-	)
-}
-
-func noPDFURLError() error {
-	return literature.NewError(
-		literature.ErrorTypePDFNotFound,
-		"no PDF URL listed for article",
 	)
 }
 
