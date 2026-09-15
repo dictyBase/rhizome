@@ -66,20 +66,20 @@ func europeFlow(st State, err error) IOE.IOEither[error, State] {
 }
 
 func europeByPMID(st State) IOE.IOEither[error, State] {
-	return europeArticleBy((*literature.EuropePMCClient).GetArticle, st)
+	return F.Pipe1(
+		IOE.TryCatchError(func() (*literature.EuropePMCArticle, error) {
+			return st.Europe.GetArticle(st.ID)
+		}),
+		IOE.Map[error](func(a *literature.EuropePMCArticle) State {
+			return articleLens.Set(a)(st)
+		}),
+	)
 }
 
 func europeByDOI(st State) IOE.IOEither[error, State] {
-	return europeArticleBy((*literature.EuropePMCClient).GetArticleByDOI, st)
-}
-
-func europeArticleBy(
-	fetch func(*literature.EuropePMCClient, string) (*literature.EuropePMCArticle, error),
-	st State,
-) IOE.IOEither[error, State] {
 	return F.Pipe1(
 		IOE.TryCatchError(func() (*literature.EuropePMCArticle, error) {
-			return fetch(st.Europe, st.ID)
+			return st.Europe.GetArticleByDOI(st.ID)
 		}),
 		IOE.Map[error](func(a *literature.EuropePMCArticle) State {
 			return articleLens.Set(a)(st)
