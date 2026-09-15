@@ -25,7 +25,7 @@ func ncbiByPMID(st State) IOE.IOEither[error, *literature.Article] {
 
 // ncbiByDOI searches PubMed by DOI and takes the first hit.
 func ncbiByDOI(st State) IOE.IOEither[error, *literature.Article] {
-	return F.Pipe2(
+	return F.Pipe3(
 		IOE.TryCatchError(func() (*literature.SearchResult, error) {
 			return st.PubMed.Search(
 				fmt.Sprintf("%s[doi]", st.ID),
@@ -35,20 +35,18 @@ func ncbiByDOI(st State) IOE.IOEither[error, *literature.Article] {
 		IOE.MapLeft[*literature.SearchResult](func(err error) error {
 			return fmt.Errorf("search PubMed by DOI %s: %w", st.ID, err)
 		}),
-		IOE.ChainEitherK(F.Flow2(
-			searchResultArticles,
-			E.FromOption[*literature.Article](func() error {
-				return literature.NewErrorWithDOI(
-					literature.ErrorTypeArticleNotFound,
-					st.ID,
-					"article not found in PubMed",
-				)
-			}),
-		)),
+		IOE.Map[error](firstArticle),
+		IOE.ChainEitherK(E.FromOption[*literature.Article](func() error {
+			return literature.NewErrorWithDOI(
+				literature.ErrorTypeArticleNotFound,
+				st.ID,
+				"article not found in PubMed",
+			)
+		})),
 	)
 }
 
-func searchResultArticles(
+func firstArticle(
 	res *literature.SearchResult,
 ) O.Option[*literature.Article] {
 	return A.Head(res.Articles)
