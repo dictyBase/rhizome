@@ -1,45 +1,73 @@
-# Go PDF extraction and Gemini structured output
+# Go PDF Handling and Gemini Interactions API
 
-Research checked 2026-12-17. Recommendation: trial `github.com/go-fast-docs/go-fast-pdf` v0.14.0 for embedded-text extraction and `google.golang.org/genai` v1.84.0 for structured output. Pin versions and validate against dictyBase papers before production. Neither a PDF size limit nor schema-conforming JSON guarantees correct results.
+Research verified on 2026-12-17 against primary sources:
 
-## PDF choices
+- `google.golang.org/genai` v1.84.0 (`go doc` verified)
+- Gemini Interactions API docs (`aistudio.google.com/docs/interactions-api.md`, `structured-output.md`, `document-processing.md`)
+- Local repository `../golex` (`google.golang.org/genai` v1.65.0, `fp-go` v2, `fp-go-loom`)
+- Local repository `/Users/sba964/Projects/devenv/golang/learn-golang/llm/summarization-gemini`
 
-| Option | Evidence and trade-offs |
-| --- | --- |
-| **GoFast PDF, pure Go** | [v0.14.0](https://github.com/go-fast-docs/go-fast-pdf/releases/tag/v0.14.0), Go 1.26+, MIT. `OpenBytes` accepts the uploaded bytes without copying; `NumPages`, `Parts(ctx)` and `Page.Lines` expose page text and words. It reconstructs paragraphs, columns and tables, and exposes warnings including `part.image_only`, `part.image_text` and `limit.exceeded`. No optical character recognition (OCR: converting pictures of text into text). Defaults allow large decoded data; configure limits and workers explicitly. API is pre-v1 and has changed. The author's 8-document, 530-page benchmark reports word agreement F1 0.986 against Poppler, not correctness, with Go 1.27; it is not proof for our papers or 60 MB files. [README and benchmark](https://github.com/go-fast-docs/go-fast-pdf), [security model](https://github.com/go-fast-docs/go-fast-pdf/blob/v0.14.0/SECURITY.md), [byte API](https://github.com/go-fast-docs/go-fast-pdf/blob/v0.14.0/handle.go). |
-| **ledongthuc/pdf, pure Go** | BSD-3-Clause; `NewReader` takes `io.ReaderAt` and size, `NumPage` counts pages, and page plain-text/row methods return text; count words separately. Its docs warn it is incomplete, inefficient, and has weak encrypted-file support; `Page.Content` can panic on malformed streams. No OCR and no demonstrated hard resource ceiling. Simpler but weaker for hostile uploads and complex font/layout cases. [API](https://pkg.go.dev/github.com/ledongthuc/pdf), [repository](https://github.com/ledongthuc/pdf). |
-| **go-pdfium, CGO** | MIT wrapper; PDFium is Apache-2.0. Reads bytes or a seekable reader; page count, page text and positioned text are available; derive word counts. Native C++ through CGO (Go-to-C bridge) needs platform libraries and builds; native crashes can kill the process. Its separate worker mode isolates crashes but copies/serializes input and adds memory. WebAssembly mode avoids CGO but keeps instance memory until closed and needs careful filesystem restrictions. No OCR built into the extraction API. [Project documentation](https://github.com/klippa-app/go-pdfium), [release history](https://github.com/klippa-app/go-pdfium/releases). |
-| **Poppler `pdftotext`, external command** | Mature, actively released ([26.12.0](https://poppler.freedesktop.org/)); `pdftotext - -` reads stdin and writes stdout, default approximates reading order; `-layout` preserves visual layout and `-tsv` or `-bbox` gives page/word data. Use `pdfinfo` for authoritative page count; count words by an explicitly defined rule. It cannot OCR or recover all broken fonts. Package and patch the binary; subprocess isolation, time and memory limits are still needed. Poppler includes GPL-licensed components; assess distribution obligations rather than assuming subprocess use removes them. [manual](https://manpages.debian.org/unstable/poppler-utils/pdftotext.1.en.html), [GPL source header](https://poppler.freedesktop.org/api/cpp/poppler-page_8h_source.html). |
-| **go-fitz / MuPDF and UniPDF** | go-fitz wraps MuPDF and can extract page text, but its package is AGPL-3.0; MuPDF may require a commercial license. UniPDF is pure Go but its current license is a commercial EULA with a required license code, not automatically AGPL; even its free tier has terms. Do not adopt either without license review. [go-fitz](https://pkg.go.dev/github.com/gen2brain/go-fitz), [MuPDF licensing](https://mupdf.com/licensing/), [UniPDF license](https://github.com/unidoc/unipdf/blob/master/LICENSE.md). |
+## Recommendation
 
-**Detection and safety.** Reject malformed/encrypted input distinctly from successful extraction. Track text and image-only warnings per page: empty text alone means *no usable extracted text*, not definitely a scan; blank pages, outlined fonts, encoding problems and mixed scanned/text pages exist. Route likely scans or low-text pages for OCR or human review; preserve existing invisible OCR text and its uncertainty. Define word count consistently (for example whitespace-separated tokens; unsuitable for some languages) and record page count independent of text count.
+1. Use `google.golang.org/genai` v1.84.0 with the **Interactions API** (`client.Interactions.Create`) and **`gemini-4-hydrogen`** (1M context window).
+2. Send uploaded PDFs directly to Gemini as native `application/pdf` documents via the **Files API** (`client.Files.Upload`) for large or reused papers, or inline base64 `DocumentContent` for small one-off papers. Do not parse PDF text locally for Gemini curation.
+3. Reuse the `fp-go` v2 client and pipeline pattern from `../golex` (`internal/gemini/client.go` and `internal/upload/`), upgraded to `genai` v1.84.0 and `client.Interactions`.
+4. Add local text extraction only if the UI or database needs raw plain text outside Gemini. In that case, compare `github.com/go-fast-docs/go-fast-pdf` v0.14.0 (pure Go, MIT) against an Apache Tika sidecar (`github.com/google/go-tika/tika`, as in `summarization-gemini`).
 
-Cap upload at the actual product limit (e.g. 60 MiB), page count, decoded bytes, extracted text, concurrency and elapsed time; inspect partial-result warnings and reject or mark incomplete rather than silently accepting truncation. GoFast holds input bytes even in page iteration; `OpenReaderAt` can read the entire file, so spool-to-disk alone does not ensure bounded process memory. Prefer `OpenBytes` on existing immutable bytes, one or a few workers, `Parts(ctx)` and incremental output rather than `Extract` returning the whole document. Its [security model](https://github.com/go-fast-docs/go-fast-pdf/blob/v0.14.0/SECURITY.md) describes exceptions to its bounds; a container/process memory limit is the hard backstop. A request timeout is not a substitute for isolation. For CLI use `exec.CommandContext` without a shell, stream bounded input/output, drain stderr safely, check exit status and use OS resource limits. Test compressed bombs, high page counts, damaged/encrypted files, scans, scientific columns, tables and concurrent ~60 MiB uploads; measure peak resident memory and output quality.
+## Gemini Interactions API in Go
 
-## Gemini Go SDK
+The Interactions API is GA on `v1` and is the recommended interface for new Gemini projects. `google.golang.org/genai` v1.84.0 exposes `client.Interactions` with typed models in:
 
-The official SDK is [`google.golang.org/genai` v1.84.0](https://github.com/googleapis/go-genai/releases/tag/v1.84.0), released 2026-12-16. Use `GenerateContentConfig.ResponseMIMEType = "application/json"` with **one** of `ResponseSchema` (SDK `*genai.Schema`, a subset of OpenAPI 3.0) or `ResponseJsonSchema` (`any`, a subset of JSON Schema); never both. Prefer `ResponseJsonSchema` for an existing JSON Schema, including supported `$defs`/`$ref`; unsupported keywords, large or deeply nested schemas may fail. The API treats `oneOf` like `anyOf`. Check the [SDK field documentation](https://pkg.go.dev/google.golang.org/genai@v1.84.0#GenerateContentConfig) and [Google structured-output restrictions](https://ai.google.dev/gemini-api/docs/structured-output). Parse JSON and validate required fields, business rules and factual grounding locally; schema shape does not establish truth.
+- `google.golang.org/genai/interactions/models/interactions`
+- `google.golang.org/genai/interactions/models/operations`
 
-Google's [current model list](https://ai.google.dev/gemini-api/docs/models) identifies `gemini-3.8-flash` as a stable previous-generation Flash model and `gemini-3.5-flash-lite` as a cheaper high-throughput model; Google now also lists Gemini 4 Hydrogen for fast everyday work. Start with configurable `gemini-3.8-flash` for this Flash request, evaluate quality/cost on the actual corpus and confirm model access and structured output on the chosen backend. Avoid a moving `latest` alias in production. Since SDK v1.78 the Gemini Developer API defaults to `v1`; some preview models and latest aliases need `v1beta`, while Vertex defaults differ. Pin the backend/API version deliberately and verify model availability. [Release notes](https://github.com/googleapis/go-genai/releases/tag/v1.78.0).
+Key capabilities verified in `v1.84.0`:
 
-`IOEither` is a lazy function representing an operation that returns either an error or a value. Create the timeout **inside** the lazy callback so it starts when run; inherit the request context, cancel it, and propagate errors. This sketch wraps the SDK call rather than evaluating it before wrapping ([fp-go v2 API](https://pkg.go.dev/github.com/IBM/fp-go/v2/ioeither#TryCatchError), [SDK](https://pkg.go.dev/google.golang.org/genai@v1.84.0#Models.GenerateContent)):
+- **Model:** `interactions.Model("gemini-4-hydrogen")`.
+- **Structured JSON output:** Pass `ResponseFormat` with `interactions.TextResponseFormat` (`MimeType: application/json`, `Schema: map[string]any{...}`) and read `resp.Interaction.GetOutputText()`. Validate the decoded JSON locally in Go.
+- **Native PDF input:** Pass `interactions.DocumentContent` with either `URI` (from `client.Files.Upload`, stored 48 hours at no cost, polled until `genai.FileStateActive`) or inline `Data` (base64 PDF). Gemini 4 reads up to 1,000 PDF pages, including tables, figures, diagrams, and scans.
+- **Execution modes:** Supports synchronous responses, server-sent event streams (`Stream: genai.Ptr(true)`), server-side multi-turn state (`PreviousInteractionID`, retained 55 days on Paid tier or 1 day on Free tier, or `Store: genai.Ptr(false)` for stateless calls), and background jobs (`Background: genai.Ptr(true)`).
+
+### `fp-go` v2 Integration Pattern
+
+Follow `../golex/internal/gemini/client.go` for client setup and wrap `client.Interactions.Create` inside `IOE.TryCatchError` with `IOE.MapLeft`:
 
 ```go
-func generate(ctx context.Context, client *genai.Client, text string, schema any) IOE.IOEither[error, *genai.GenerateContentResponse] {
-    return IOE.TryCatchError(func() (*genai.GenerateContentResponse, error) {
-        callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-        defer cancel()
-        return client.Models.GenerateContent(callCtx, "gemini-3.8-flash",
-            genai.Text(text), &genai.GenerateContentConfig{
-                ResponseMIMEType: "application/json",
-                ResponseJsonSchema: schema,
-            })
-    })
+func createClient(ctx context.Context, apiKey string) IOE.IOEither[error, *genai.Client] {
+	return F.Pipe1(
+		IOE.TryCatchError(func() (*genai.Client, error) {
+			return genai.NewClient(ctx, &genai.ClientConfig{
+				APIKey:  apiKey,
+				Backend: genai.BackendGeminiAPI,
+			})
+		}),
+		IOE.MapLeft[*genai.Client](fpgoerrors.OnError("create gemini client")),
+	)
 }
 ```
 
-Imports: `context`, `time`, `IOE "github.com/IBM/fp-go/v2/ioeither"`, `"google.golang.org/genai"`. Inject the client, timeout and model in real code; map errors in the surrounding fp-go-loom pipeline. Check for absent candidates, blocking and non-success finish reasons, including output token exhaustion, before decoding `resp.Text()`. Set a bounded output token budget and input/token limits; large extracted text may exceed the model context even if the PDF fits the upload limit. Do not retry cancellations or blindly retry permanent schema/auth errors; bound transient retries by the same deadline. Do not log uploaded text or credentials.
+Create any per-call `context.WithTimeout` inside the lazy `IOE.TryCatchError` callback so the timer starts when the pipeline executes.
 
-## Remaining validation
+## Re-evaluation of Local Repositories
 
-No independent extraction benchmark, 60 MiB stress test, license opinion, live Gemini request, model-access check or compilation of the illustrative snippet was performed. Test these with the actual corpus, Go 1.26 deployment image, configured Google backend and service limits before implementation. The upstream benchmark is a project claim, not an independent accuracy study. Source selection excludes third-party SEO summaries and stale SDK/model examples in favor of project documentation, release tags and Google API references.
+### `../golex`
+
+- **Strengths to reuse:** Canonical `fp-go` v2 + `fp-go-loom` structure (`IOE.TryCatchError`, `IOE.MapLeft`, lenses on state structs, `matchopt.First`, `pipelinecheck` and `loomcheck` tests).
+- **What differs for Ontology Curator:** `golex` uses `client.FileSearchStores` and `client.Models.GenerateContent` for multi-document RAG search over a persistent corpus. Single-paper ontology curation needs full-document multimodal context and strict JSON schema output, which **Files API + Interactions API** (`client.Files.Upload` + `client.Interactions.Create`) serves directly without RAG chunk loss. Keep File Search Stores as a future option if curators later search across many papers at once.
+
+### `learn-golang/llm/summarization-gemini`
+
+- **What to carry forward:** The dual-mode concept of native PDF upload (`application/pdf`) directly to Gemini without local text extraction, plus optional Apache Tika (`github.com/google/go-tika/tika`) when plain text is needed.
+- **What to leave behind:** It uses the legacy Vertex-only SDK (`cloud.google.com/go/vertexai/genai`), legacy Gemini 1.5 pricing constants, GCS upload coupling, and imperative Go handlers. Replace all of those with `google.golang.org/genai` v1.84.0, `gemini-4-hydrogen`, Interactions API, and `fp-go` v2 pipelines.
+
+## PDF Extraction Options (Only If Local Plain Text Is Needed)
+
+Because `gemini-4-hydrogen` reads PDFs natively, local PDF text extraction is **not required** for `POST /api/curate/suggest`. Evaluate these options only if `rhizome` must also return plain text, word counts, or full-text search indexes independently of Gemini:
+
+| Option | Type | License | Trade-offs |
+| --- | --- | --- | --- |
+| **Gemini Files API + Interactions API** | Native multimodal | Google API | Best primary path for curation. Reads up to 1,000 pages, tables, figures, and scans. No local parser or OCR needed. |
+| **GoFast PDF (`go-fast-pdf` v0.14.0)** | Pure Go 1.26+ | MIT | `OpenBytes` avoids copies and reports `part.image_only` and `limit.exceeded` warnings. Pre-v1 API, no OCR, requires explicit memory and worker caps. |
+| **Apache Tika (`go-tika`)** | HTTP sidecar | Apache-2.0 | Proven in `summarization-gemini`. Isolates parser crashes and memory out of the Go process, but adds a JVM sidecar container. |
+| **Poppler `pdftotext`** | Subprocess CLI | GPL | Mature layout extraction, but requires binary packaging, subprocess limits, and GPL compliance review. |
+| **`go-fitz` / `unipdf`** | CGO / Pure Go | AGPL-3.0 / Commercial EULA | Avoid due to license restrictions. |
