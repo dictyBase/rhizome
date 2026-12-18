@@ -7,9 +7,13 @@ import (
 	"os"
 	"time"
 
+	A "github.com/IBM/fp-go/v2/array"
 	F "github.com/IBM/fp-go/v2/function"
 	IO "github.com/IBM/fp-go/v2/io"
 	IOE "github.com/IBM/fp-go/v2/ioeither"
+	O "github.com/IBM/fp-go/v2/option"
+	S "github.com/IBM/fp-go/v2/string"
+	arrutils "github.com/dictyBase/fp-go-loom/array"
 	ioeutils "github.com/dictyBase/fp-go-loom/ioeitherutils"
 	"github.com/dictybase/literature"
 	"github.com/go-chi/chi/v5"
@@ -30,35 +34,118 @@ func Serve(in ServeInput) IOE.IOEither[error, State] {
 	)
 }
 
+func newStdoutHandler(w *os.File) slog.Handler {
+	return slog.NewJSONHandler(w, nil)
+}
+
+func newStdoutLogger(w *os.File) *slog.Logger {
+	return F.Pipe2(w, newStdoutHandler, slog.New)
+}
+
 func seedState(in ServeInput) State {
-	jsonLog := slog.NewJSONHandler(os.Stdout, nil)
-	return State{
-		Address: in.Command.String("address"),
-		Port:    in.Command.Int("port"),
-		Logger:  slog.New(jsonLog),
-	}
+	return F.Pipe6(
+		State{},
+		addressLens.Set(in.Command.String("address")),
+		portLens.Set(in.Command.Int("port")),
+		loggerLens.Set(newStdoutLogger(os.Stdout)),
+		ncbiAPIKeyLens.Set(in.Command.String("ncbi-api-key")),
+		ncbiToolLens.Set(in.Command.String("ncbi-tool")),
+		ncbiEmailLens.Set(in.Command.String("ncbi-email")),
+	)
+}
+
+func apiKeyOption(value string) O.Option[literature.Option] {
+	return F.Pipe2(value, O.FromPredicate(S.IsNonEmpty), O.Map(literature.WithAPIKey))
+}
+
+func toolOption(value string) O.Option[literature.Option] {
+	return F.Pipe2(value, O.FromPredicate(S.IsNonEmpty), O.Map(literature.WithTool))
+}
+
+func emailOption(value string) O.Option[literature.Option] {
+	return F.Pipe2(value, O.FromPredicate(S.IsNonEmpty), O.Map(literature.WithEmail))
+}
+
+func europeEmailOption(value string) O.Option[literature.EuropePMCOption] {
+	return F.Pipe2(
+		value,
+		O.FromPredicate(S.IsNonEmpty),
+		O.Map(literature.WithEuropePMCEmail),
+	)
+}
+
+func pubMedOptions(st State) []literature.Option {
+	return F.Pipe1(
+		A.From(
+			F.Pipe2(st, ncbiAPIKeyLens.Get, apiKeyOption),
+			F.Pipe2(st, ncbiToolLens.Get, toolOption),
+			F.Pipe2(st, ncbiEmailLens.Get, emailOption),
+		),
+		arrutils.Compact[literature.Option],
+	)
+}
+
+func europeOptions(st State) []literature.EuropePMCOption {
+	return F.Pipe1(
+		A.Of(F.Pipe2(st, ncbiEmailLens.Get, europeEmailOption)),
+		arrutils.Compact[literature.EuropePMCOption],
+	)
+}
+
+func pubMedClientErr(err error) error {
+	return fmt.Errorf("error creating literature pubmed client: %w", err)
+}
+
+func europeClientErr(err error) error {
+	return fmt.Errorf("error creating literature Europe PMC client: %w", err)
+}
+
+func tryNewPubMedClient(
+	opts []literature.Option,
+) IOE.IOEither[error, *literature.Client] {
+	return F.Pipe1(
+		IOE.TryCatchError(func() (*literature.Client, error) {
+			return literature.New(opts...)
+		}),
+		IOE.MapLeft[*literature.Client](pubMedClientErr),
+	)
+}
+
+func tryNewEuropeClient(
+	opts []literature.EuropePMCOption,
+) IOE.IOEither[error, *literature.EuropePMCClient] {
+	return F.Pipe1(
+		IOE.TryCatchError(func() (*literature.EuropePMCClient, error) {
+			return literature.NewEuropePMCClient(opts...)
+		}),
+		IOE.MapLeft[*literature.EuropePMCClient](europeClientErr),
+	)
 }
 
 func createEuropeClient(
-	_ State,
+	st State,
 ) IOE.IOEither[error, *literature.EuropePMCClient] {
-	return IOE.TryCatchError(func() (*literature.EuropePMCClient, error) {
-		return literature.NewEuropePMCClient()
-	})
+	return F.Pipe2(
+		IOE.Of[error](st),
+		IOE.Map[error](europeOptions),
+		IOE.Chain(tryNewEuropeClient),
+	)
 }
 
 func createPubMedClient(
-	_ State,
+	st State,
 ) IOE.IOEither[error, *literature.Client] {
-	return IOE.TryCatchError(func() (*literature.Client, error) {
-		return literature.New()
-	})
+	return F.Pipe2(
+		IOE.Of[error](st),
+		IOE.Map[error](pubMedOptions),
+		IOE.Chain(tryNewPubMedClient),
+	)
 }
 
 func logStartup(st State) IO.IO[struct{}] {
 	return func() struct{} {
 		st.Logger.Info(
-			"lenscore listening",
+			"rhizome listening",
 			"address", st.Address,
 			"port", st.Port,
 		)

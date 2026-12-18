@@ -14,8 +14,8 @@ import (
 
 func main() {
 	cmd := &cli.Command{
-		Name:  "lenscore",
-		Usage: "literature ingestion web service",
+		Name:  "rhizome",
+		Usage: "dictyBase HTTP API host",
 		Commands: []*cli.Command{
 			{
 				Name:  "serve",
@@ -32,6 +32,21 @@ func main() {
 						Aliases: []string{"p"},
 						Value:   8080,
 						Usage:   "listen `PORT`",
+					},
+					&cli.StringFlag{
+						Name:    "ncbi-api-key",
+						Usage:   "NCBI api key sent on every pubmed request",
+						Sources: cli.EnvVars("NCBI_API_KEY"),
+					},
+					&cli.StringFlag{
+						Name:    "ncbi-tool",
+						Usage:   "tool name identifying this software to NCBI",
+						Sources: cli.EnvVars("NCBI_TOOL"),
+					},
+					&cli.StringFlag{
+						Name:    "ncbi-email",
+						Usage:   "developer contact email sent to NCBI",
+						Sources: cli.EnvVars("NCBI_EMAIL"),
 					},
 				},
 				Action: runServe,
